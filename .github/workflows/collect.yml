@@ -1,0 +1,53 @@
+name: OPSUCHT 24/7 Price Collector
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: opsucht-price-collector
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main (Skript laden)
+        uses: actions/checkout@v4
+
+      - name: Daten-Branch laden oder anlegen
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p data_out
+          if git ls-remote --exit-code --heads origin data >/dev/null 2>&1; then
+            git clone --depth 1 --branch data "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data_out
+          else
+            cd data_out
+            git init -b data
+            git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          fi
+
+      - name: OPSUCHT-API abfragen & Historie aktualisieren
+        run: python3 collector.py --data-dir data_out
+
+      - name: Aktualisierte history.json kompakt pushen
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd data_out
+          if [ ! -f history.json ]; then
+            echo "Keine history.json erzeugt – Push übersprungen."
+            exit 0
+          fi
+          git config user.name "opsucht-collector"
+          git config user.email "collector@users.noreply.github.com"
+          git checkout --orphan temp_data
+          git add history.json state.json
+          git commit -m "Update OPSUCHT history ($(date -u +'%Y-%m-%d %H:%M UTC'))"
+          git branch -M temp_data data
+          git push --force origin data
